@@ -6,6 +6,8 @@ RV.registerDesign({
   id: 'architecture',
   name: 'ARCHITECTURE',
   order: 1,
+  desc: '建物と四角形が重なり合う、静かで少し不完全な幾何学建築。',
+  supports: [],   // 共通設定のうち、このデザイン固有に対応するもの（Sensitivityはエンジン側で対応）
 
   create(env) {
     const { clamp, follow, hash, jit } = RV.util;

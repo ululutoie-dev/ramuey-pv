@@ -23,3 +23,13 @@ RV.util = {
     return (smooth + stepped) * amp;
   }
 };
+
+// 端末内だけに保存する（localStorage）。失敗しても動作は止めない
+RV.store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (_) { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  }
+};

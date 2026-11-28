@@ -2,30 +2,50 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#050505">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>RamUey Visual PV 1.2</title>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>RamUey Visual</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="stage"></canvas>
 
-<nav id="design" aria-label="Design">
-  <button id="prev" type="button" aria-label="Previous design" hidden>&lsaquo;</button>
-  <span id="dname"></span>
-  <button id="next" type="button" aria-label="Next design" hidden>&rsaquo;</button>
-</nav>
+<!-- 選択画面（STARTする前） -->
+<section id="select" aria-label="Design select">
+  <div id="panel">
+    <div id="designList" role="group" aria-label="Design"></div>
 
-<button id="start" type="button">START</button>
-<button id="stop" type="button" hidden>STOP</button>
-<p id="msg" role="status" hidden></p>
+    <div id="settingsView" hidden>
+      <div id="rows"></div>
+      <button id="resetBtn" type="button" class="quiet">RESET</button>
+      <p class="note">設定はこの端末にだけ保存されます。</p>
+    </div>
+
+    <p id="msg" role="status" hidden></p>
+
+    <div id="actions">
+      <button id="settingsBtn" type="button" class="quiet">SETTINGS</button>
+      <button id="start" type="button">START</button>
+    </div>
+  </div>
+</section>
+
+<!-- LIVE画面 -->
+<div id="liveui" hidden>
+  <button id="full" type="button" class="quiet" hidden>FULL</button>
+  <button id="stop" type="button" class="quiet">STOP</button>
+</div>
 
 <!-- 読み込み順が重要：共通 → 音声 → エンジン → 各デザイン → アプリ -->
 <script src="js/util.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/designs/architecture.js"></script>
+<script src="js/designs/oscilloscope.js"></script>
+<script src="js/designs/organic.js"></script>
+<script src="js/designs/typographic.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
