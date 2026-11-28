@@ -5,6 +5,10 @@
   --mid: #b0b0b0;
   --dim: #7a7a7a;
   --line: rgba(232, 232, 232, 0.18);
+  /* 選択画面の縦余白（画面高さ基準）。パネル上端を下げたいときはここを小さく */
+  --panel-top: clamp(8px, 1.2vh, 14px);
+  --card-pad: clamp(6px, 1.05vh, 12px);
+  --card-gap: clamp(5px, 0.8vh, 8px);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -51,13 +55,13 @@ button.quiet { color: var(--dim); border-color: rgba(122, 122, 122, 0.45); font-
   -webkit-overflow-scrolling: touch;
   background: rgba(5, 5, 5, 0.88);
   border-top: 1px solid var(--line);
-  padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: var(--panel-top) 14px calc(14px + env(safe-area-inset-bottom, 0px));
   padding-left: calc(14px + env(safe-area-inset-left, 0px));
   padding-right: calc(14px + env(safe-area-inset-right, 0px));
 }
 @media (min-width: 600px) { #panel { border: 1px solid var(--line); border-bottom: 0; } }
 
-#designList { display: grid; gap: 8px; }
+#designList { display: grid; gap: var(--card-gap); }
 
 .card {
   position: relative;
@@ -68,7 +72,7 @@ button.quiet { color: var(--dim); border-color: rgba(122, 122, 122, 0.45); font-
   text-align: left;
   letter-spacing: 0;
   width: 100%;
-  padding: 12px 12px 12px 16px;
+  padding: var(--card-pad) 12px var(--card-pad) 16px;
   border-color: var(--line);
   color: var(--dim);
 }

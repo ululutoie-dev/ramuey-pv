@@ -33,3 +33,37 @@ RV.store = {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
   }
 };
+
+// ローファイなグレイン。小さなタイルを1枚だけ作り、ずらしながら敷き詰める（軽量）
+// 使う側がdraw(t, W, H, alpha)を毎フレーム呼ぶ。ARCHITECTUREは自前の実装のまま
+RV.util.makeGrain = (ctx) => {
+  const GR = 128;
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = GR;
+  const tctx = tile.getContext('2d');
+  const img = tctx.createImageData(GR, GR);
+  for (let i = 0; i < GR * GR; i++) {
+    const v = Math.pow(Math.random(), 3) * 255;
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  tctx.putImageData(img, 0, 0);
+  const pattern = ctx.createPattern(tile, 'repeat');
+  let gx = 0, gy = 0, gt = 0;
+  return {
+    draw(t, W, H, alpha) {
+      if (alpha <= 0) return;
+      if (t - gt > 0.12) {            // 約8fpsでずらす
+        gt = t;
+        gx = Math.floor(Math.random() * GR);
+        gy = Math.floor(Math.random() * GR);
+      }
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(gx, gy);
+      ctx.fillStyle = pattern;
+      ctx.fillRect(-GR, -GR, W + GR, H + GR);
+      ctx.restore();
+    }
+  };
+};
