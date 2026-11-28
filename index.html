@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050505">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>RamUey Visual PV 1.2</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<nav id="design" aria-label="Design">
+  <button id="prev" type="button" aria-label="Previous design" hidden>&lsaquo;</button>
+  <span id="dname"></span>
+  <button id="next" type="button" aria-label="Next design" hidden>&rsaquo;</button>
+</nav>
+
+<button id="start" type="button">START</button>
+<button id="stop" type="button" hidden>STOP</button>
+<p id="msg" role="status" hidden></p>
+
+<!-- 読み込み順が重要：共通 → 音声 → エンジン → 各デザイン → アプリ -->
+<script src="js/util.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/designs/architecture.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
