@@ -1,18 +1,21 @@
-/* DESIGN 02 — OSCILLOSCOPE（第2次調整）
+/* DESIGN 02 — OSCILLOSCOPE（第3次調整）
  * 「雲のように見える、抽象的な不定形のアニメーション」
  * 平面的でローファイな白〜グレーのシルエットがひとつ。陰影・発光・3D表現は使わない。
  *
- * 形：複数の楕円が作る「場」(メタボール) をしきい値で塗り分ける。
- *     円同士のつなぎ目がなめらかに一体化し、ひとつの不規則なシルエットになる。
- *     しきい値は2段（外側の暗い縁／本体）だけで、グラデーションや陰影は使わない。
- *     低解像度で計算して引き伸ばすので、輪郭は少し粗く曖昧になり、描画も軽い。
+ * 形：最初のバージョンと同じ。楕円（本体7個＋Complexityで増える小さな出っ張り）を
+ *     1つのパスにまとめて塗りつぶし、外側に暗い縁を重ねる。形・数・配置は変えていない。
+ *     低解像度のバッファに描いて引き伸ばすので、輪郭は少し粗く曖昧になる。
+ *
+ * 大きさ：楕円ひとつひとつは変えず、雲全体を拡大縮小する（全員の位置と大きさに同じ倍率を掛ける）。
+ *     無音 = 最初の雲の大きさ（SIZE_BASE）。音量が上がるほど SIZE_MAX に向けて大きくなる。
+ *     画面からはみ出す場合は、はみ出さない最大サイズまで自動で上限を下げ、
+ *     その範囲の中で「無音〜最大音量」の差を使い切る。
  *
  * 音との対応（共通のframe.levelを使用）
- *   vol/energy : 雲全体の大きさ。最優先。上に凸のカーブで小さな変化も見えるようにし、
- *                上がりは少し遅れて、下がりはゆっくり追従する
+ *   vol/energy : 雲全体の大きさ（最優先）
  *   low        : ゆっくりした大きな揺れ・変形
  *   mid/high   : 輪郭の小さな出っ張りの細かな変化（控えめ）
- * 無音：基準サイズへゆっくり戻り、自律的な動きはごく小さくなる（ほぼ静止）
+ * 無音：最初の雲の大きさへゆっくり戻り、自律的な動きはごく小さくなる（ほぼ静止）
  */
 RV.registerDesign({
   id: 'oscilloscope',
@@ -26,21 +29,15 @@ RV.registerDesign({
     const BG = '#050505';
     const TAU = Math.PI * 2;
     const GRAIN_ALPHA = 0.06;
-    const BUF_MAX_PX = 90000;          // バッファの最大画素数（小さいほど粗く・軽い）
+    const BUF_SCALE = 0.45;            // バッファの解像度（小さいほど粗く・軽い）
 
-    // 大きさの設計値
-    const SIZE_BASE = 0.80;            // 無音時の基準サイズ（Rに対する倍率）
-    const SIZE_RANGE = 0.58;           // 音量で増える分（最大で約1.38倍）
+    // 雲全体の大きさ（R = min(BW*0.34, H*0.2) に対する倍率。最初のバージョンのRと同じ）
+    const SIZE_BASE = 0.90;            // 無音：最初の雲の大きさ
+    const SIZE_MAX = 0.90 * 1.6;       // 最大音量：基準の1.6倍（目安1.5〜1.7）
     const CURVE = 0.6;                 // 音量カーブ（1未満ほど小さな音量変化が大きく見える）
+    const MARGIN = 0.03;               // 画面端に残す余白（画面幅に対する比）
 
-    // 場のしきい値
-    const INF = 1.5;                   // 影響半径 / 見かけの大きさ
-    const T_EDGE = 0.22;               // 外側の暗い縁
-    const T_CORE = 0.40;               // 本体
-    const SOFT = 0.04;                 // 輪郭のにじみ幅
-
-    /* ---------- 形の定義 ---------- */
-    // 本体：常に表示。a=角度 r=中心からの距離 s=大きさ asp=横長さ（すべてRに対する比）
+    /* ---------- 形の定義（最初のバージョンのまま） ---------- */
     const MAIN = [
       { a: 0.0, r: 0.00, s: 0.50, asp: 1.15 },
       { a: 3.5, r: 0.38, s: 0.36, asp: 1.00 },
@@ -50,7 +47,6 @@ RV.registerDesign({
       { a: 2.8, r: 0.50, s: 0.24, asp: 1.00 },
       { a: 5.8, r: 0.30, s: 0.26, asp: 0.95 }
     ];
-    // 輪郭の小さな出っ張り：Complexityに応じて増える
     const BUMPS = 8;
     const blobs = [];
     MAIN.forEach((m, i) => blobs.push(Object.assign({ kind: 0, idx: i, vis: 1 }, m)));
@@ -77,23 +73,16 @@ RV.registerDesign({
     let actS = 0;              // 音の有無 → 自律的な動きの量（0..1）
     let lowS = 0, midS = 0, highS = 0;
     let clk = 0;
+    let smax = SIZE_MAX;       // 画面に収まる最大サイズ（自動）
     let needClear = true;
 
     /* ---------- 低解像度バッファ ---------- */
-    const buf = document.createElement('canvas');   // 残像を溜める
+    const buf = document.createElement('canvas');
     const bctx = buf.getContext('2d');
-    const cur = document.createElement('canvas');   // 現フレームのシルエット（透過あり）
-    const cctx = cur.getContext('2d');
-    let bs = 0.45, bw = 2, bh = 2, field = null, cimg = null;
-
+    const bs = BUF_SCALE;
     function allocate(e) {
-      bs = Math.min(0.45, Math.sqrt(BUF_MAX_PX / (e.W * e.H)));
-      bw = Math.max(2, Math.ceil(e.W * bs));
-      bh = Math.max(2, Math.ceil(e.H * bs));
-      buf.width = cur.width = bw;
-      buf.height = cur.height = bh;
-      field = new Float32Array(bw * bh);
-      cimg = cctx.createImageData(bw, bh);
+      buf.width = Math.max(2, Math.ceil(e.W * bs));
+      buf.height = Math.max(2, Math.ceil(e.H * bs));
       needClear = true;
     }
     allocate(env);
@@ -106,7 +95,7 @@ RV.registerDesign({
       const lv = frame.level;
       const run = frame.running;       // マイク停止中（選択画面）は無音として扱う
 
-      // 音量：vol(速い)と energy(遅い)を混ぜ、上に凸のカーブで持ち上げる
+      // 音量：vol(速い)とenergy(遅い)を混ぜ、上に凸のカーブで小さな変化も見えるようにする
       const vIn = run ? 0.7 * lv.vol + 0.3 * lv.energy : 0;
       const drive = Math.pow(clamp(vIn, 0, 1), CURVE);
       sizeLvl = follow(sizeLvl, drive, dt, 0.30, 1.5);   // 上がりは少し遅れて、下がりはゆっくり
@@ -129,66 +118,33 @@ RV.registerDesign({
       }
     }
 
-    /* ---------- 場の計算としきい値 ---------- */
-    function buildField() {
-      field.fill(0);
-      let minX = bw, minY = bh, maxX = -1, maxY = -1;
+    /* ---------- draw ---------- */
+    function pass(scale, gray) {
+      bctx.fillStyle = `rgb(${gray},${gray},${gray})`;
+      bctx.beginPath();
       for (const b of blobs) {
         if (b.vis < 0.02) continue;
-        const rx = b.rx * b.vis * INF * bs, ry = b.ry * b.vis * INF * bs;
-        const cxp = b.x * bs, cyp = b.y * bs;
-        const m = Math.max(rx, ry);
-        const x0 = Math.max(0, Math.floor(cxp - m)), x1 = Math.min(bw - 1, Math.ceil(cxp + m));
-        const y0 = Math.max(0, Math.floor(cyp - m)), y1 = Math.min(bh - 1, Math.ceil(cyp + m));
-        if (x1 < x0 || y1 < y0) continue;
-        const c = Math.cos(b.rot), s = Math.sin(b.rot), irx = 1 / rx, iry = 1 / ry;
-        for (let y = y0; y <= y1; y++) {
-          const dy = y + 0.5 - cyp, row = y * bw;
-          for (let x = x0; x <= x1; x++) {
-            const dx = x + 0.5 - cxp;
-            const u = (dx * c + dy * s) * irx, v = (-dx * s + dy * c) * iry;
-            const q = u * u + v * v;
-            if (q < 1) { const w = 1 - q; field[row + x] += w * w; }
-          }
-        }
-        if (x0 < minX) minX = x0; if (y0 < minY) minY = y0;
-        if (x1 > maxX) maxX = x1; if (y1 > maxY) maxY = y1;
+        const rx = b.rx * scale * b.vis, ry = b.ry * scale * b.vis;
+        bctx.moveTo(b.x + rx * Math.cos(b.rot), b.y + rx * Math.sin(b.rot));
+        bctx.ellipse(b.x, b.y, rx, ry, b.rot, 0, TAU);
       }
-      return [minX, minY, maxX, maxY];
+      bctx.fill();
     }
 
-    function renderSilhouette() {
-      const [x0, y0, x1, y1] = buildField();
-      const d = cimg.data;
-      d.fill(0);
-      const lo1 = T_EDGE - SOFT, lo2 = T_CORE - SOFT, inv = 1 / (2 * SOFT);
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) {
-          const i = y * bw + x, f = field[i];
-          if (f < lo1) continue;
-          let t1 = (f - lo1) * inv; t1 = t1 > 1 ? 1 : t1; t1 = t1 * t1 * (3 - 2 * t1);
-          let t2 = (f - lo2) * inv; t2 = t2 < 0 ? 0 : t2 > 1 ? 1 : t2; t2 = t2 * t2 * (3 - 2 * t2);
-          const g = 92 + 130 * t2;       // 暗い縁(92) → 本体(222)。平らな2段
-          const o = i * 4;
-          d[o] = d[o + 1] = d[o + 2] = g;
-          d[o + 3] = t1 * 255;
-        }
-      }
-      cctx.putImageData(cimg, 0, 0);
-    }
-
-    /* ---------- draw ---------- */
     function draw(ctx, e, frame, st) {
       const { W, H, BW } = e;
       const mv = st.movement;
       const tex = (midS + highS) * 0.5;
       const k = 0.1 + 0.9 * actS;
+      const R0 = Math.min(BW * 0.34, H * 0.2);
+      const cy = H * 0.42;
 
-      // 全体の大きさ：基準サイズ + 音量分。無音ではごく小さな呼吸だけ
-      const R = Math.min(BW * 0.30, H * 0.18) *
-        (SIZE_BASE + SIZE_RANGE * sizeLvl + 0.03 * k * Math.sin(clk * 0.8));
+      // 雲全体の倍率：無音=SIZE_BASE、音量が上がるほど「画面に収まる最大サイズ」へ
+      const top = Math.max(SIZE_BASE, Math.min(SIZE_MAX, smax));
+      const S = SIZE_BASE + (top - SIZE_BASE) * sizeLvl + 0.03 * k * Math.sin(clk * 0.8);
+      const R = R0 * S;
       const cx = W / 2 + (Math.sin(clk * 0.37) * R * 0.14 * lowS + Math.sin(clk * 0.11) * R * 0.03 * k) * mv;
-      const cy = H * 0.42 + (Math.cos(clk * 0.29) * R * 0.09 * lowS + Math.cos(clk * 0.09) * R * 0.02 * k) * mv;
+      const cyy = cy + (Math.cos(clk * 0.29) * R * 0.09 * lowS + Math.cos(clk * 0.09) * R * 0.02 * k) * mv;
 
       for (const b of blobs) {
         let r = b.r, sz = b.s;
@@ -203,22 +159,51 @@ RV.registerDesign({
         }
         const j = jit(b.ph, clk, 0.6 * mv * k * (0.3 + tex));  // コマ送り風の微小な揺らぎ
         b.x = cx + Math.cos(b.ang) * r * R * 1.25 + j;
-        b.y = cy + Math.sin(b.ang) * r * R * 0.85 + j * 0.6;
+        b.y = cyy + Math.sin(b.ang) * r * R * 0.85 + j * 0.6;
         b.rx = Math.max(1, sz * R * b.asp);
         b.ry = Math.max(1, sz * R * 0.9);
         b.rot = b.rot0 + Math.sin(clk * 0.2 + b.ph) * 0.4 * mv * k;
       }
 
-      renderSilhouette();
+      // 画面からはみ出さないか確認する（外側の縁1.13倍を含めて計測）
+      const mx = Math.max(10, W * MARGIN);
+      let ext = 0, up = 0, dn = 0;
+      for (const b of blobs) {
+        if (b.vis < 0.02) continue;
+        const rx = b.rx * b.vis * 1.13, ry = b.ry * b.vis * 1.13;
+        const c = Math.cos(b.rot), s = Math.sin(b.rot);
+        const hx = Math.sqrt(rx * rx * c * c + ry * ry * s * s);
+        const hy = Math.sqrt(rx * rx * s * s + ry * ry * c * c);
+        ext = Math.max(ext, Math.abs(b.x - W / 2) + hx);
+        up = Math.max(up, cyy - (b.y - hy));
+        dn = Math.max(dn, (b.y + hy) - cyy);
+      }
+      // 今のサイズSで収まる限界の倍率（形は相似なのでSに比例する）
+      let lim = Infinity;
+      if (ext > 0) lim = Math.min(lim, (W / 2 - mx) / ext);
+      if (up > 0) lim = Math.min(lim, (cyy - mx) / up);
+      if (dn > 0) lim = Math.min(lim, (H - mx - cyy) / dn);
+      const fitMax = S * lim;
+      smax = fitMax < smax ? fitMax : follow(smax, fitMax, frame.dt, 0.6, 0.6);
+      // 念のため：それでも超える場合は、雲全体を同じ倍率で縮めて収める
+      if (lim < 1) {
+        for (const b of blobs) {
+          b.x = W / 2 + (b.x - W / 2) * lim;
+          b.y = cyy + (b.y - cyy) * lim;
+          b.rx *= lim; b.ry *= lim;
+        }
+      }
 
-      // 残像：前フレームを薄く塗りつぶし、現フレームのシルエットを重ねる
-      bctx.setTransform(1, 0, 0, 1, 0, 0);
+      // 残像：前フレームを薄く塗りつぶし、シルエットを重ねる
+      bctx.setTransform(bs, 0, 0, bs, 0, 0);
       bctx.globalAlpha = needClear ? 1 : fadeAlpha(st.afterimage);
       bctx.fillStyle = BG;
-      bctx.fillRect(0, 0, bw, bh);
+      bctx.fillRect(0, 0, W, H);
       bctx.globalAlpha = 1;
       needClear = false;
-      bctx.drawImage(cur, 0, 0);
+
+      pass(1.13, 92);   // 外側の暗い縁：輪郭を少し曖昧にする（陰影ではなく平らな帯）
+      pass(1.0, 222);   // シルエット本体：ベタ塗り
 
       // 本画面：低解像度のバッファを引き伸ばす
       ctx.fillStyle = BG;
@@ -231,7 +216,7 @@ RV.registerDesign({
     return {
       update, draw,
       resize(e) { allocate(e); },
-      dispose() { buf.width = buf.height = cur.width = cur.height = 0; field = null; cimg = null; }
+      dispose() { buf.width = buf.height = 0; }
     };
   }
 });
