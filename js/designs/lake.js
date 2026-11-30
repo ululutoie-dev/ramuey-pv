@@ -8,6 +8,8 @@
  *   ・線は加算合成なので、重なった所は自然に明るくなる。さらに、2つの波紋の輪が
  *     交わる点に小さな印を付けて、干渉を見せる
  *   ・完全な円ではなく、わずかに歪んだ輪（歪みは広がるほど少し大きくなる）
+ *   ・1つの波紋は、基本5本の同心円。輪の間隔は少しずつ不揃いで、外側ほど細く薄い。
+ *     中心から広がるにつれて、輪が1本ずつ現れる
  *
  * 音との対応（共通のframe.level / frame.wave を使用）
  *   音の立ち上がり : 新しい波紋が生まれる（強い立ち上がりは、少し遅れてもう1つ）
@@ -49,8 +51,19 @@ RV.registerDesign({
       EASE: 2.2,                  // 広がり方（大きいほど、最初に速く広がり、あとは緩やかに）
       // --- 見た目 ---
       LINE_MIN: 0.7, LINE_MAX: 1.8,  // 線の太さ（px）
-      ALPHA_MAX: 0.85,            // 線の濃さの上限
-      RING_FALLOFF: 0.62,         // 後ろの輪ほど薄くなる割合
+      RINGS: 5,                   // 1つの波紋を構成する輪の基本の本数
+      RING_GAP_VAR: [0.80, 1.25], // 輪の間隔のばらつき（1が平均）
+      CROWD: [0.55, 0.80],        // 同時の波紋が上限のこの割合を超えると、輪を1本／2本減らす
+      RING_FADE: 0.35,            // 外側の輪ほど薄くなる割合（半径が最大のとき 1-この値）
+      RING_TAPER: 0.30,           // 外側の輪ほど細くなる割合
+      // 線の明るさ（見やすさ）。以前の約1.5〜2倍。柔らかさは、寿命に沿った薄れ方と後ろの輪の薄さで残す
+      ALPHA_MAX: 1.00,            // 線の濃さの上限
+      ALPHA_MAIN: 0.88,           // 通常の波紋の濃さ（最初の版は 0.55×0.85）
+      ALPHA_SMALL: 0.72,          // 小さな波紋の濃さ（最初の版は 0.45×0.85）
+      GRAY_MAIN: [238, 255],      // 通常の波紋の線の明るさ（0〜255。以前 215〜245）
+      GRAY_SMALL: 232,            // 小さな波紋（以前 205）
+      MARK_ALPHA: 0.72,           // 輪が交わる点の印の濃さ
+      MARK_GRAY: 255,             // その印の明るさ
       DISTORT: 0.025,             // 輪のゆがみ（半径に対する比）
       MARK_MAX: 40,               // 干渉の印の最大数
       SPAWN_AREA: [0.12, 0.88, 0.18, 0.80]  // 波紋が生まれる範囲（ステージ幅の左右/画面高さの上下の比）
@@ -109,8 +122,8 @@ RV.registerDesign({
       // o: {strength 0..1, small:boolean, x?, y?}
       const cp = clamp(st.complexity / 1.5, 0, 1);
       const cap = Math.round(5 + (P.MAX_RIPPLES - 5) * cp) + (enSlow > 0.5 ? 2 : 0);
-      let alive = 0;
-      for (const r of ripples) if (!r.dying) alive++;
+      let alive = 0, aliveBig = 0;
+      for (const r of ripples) if (!r.dying) { alive++; if (!r.small) aliveBig++; }
       if (alive >= cap) {                          // 満杯なら、いちばん古い波紋をゆっくり消して場所を空ける
         if (!o.force) return;
         const old = ripples.find((r) => !r.dying && !r.small);
@@ -125,14 +138,24 @@ RV.registerDesign({
       const maxR = small ? U * rand(0.07, 0.15) : U * (P.SIZE_MIN + (P.SIZE_MAX - P.SIZE_MIN) * sizeT);
       const life = small ? rand(2.2, 3.6) : (P.LIFE_MIN + (P.LIFE_MAX - P.LIFE_MIN) * sizeT) * rand(0.9, 1.1) * (1 + 0.3 * lowS) * (1 - P.LIFE_BUSY * clamp(enSlow, 0, 1));   // lowが強いほど、ゆっくり広がる
       // mid が強いほど輪の間隔が広く、輪の本数も増える
-      const lam = U * (small ? 0.025 : 0.04 + 0.05 * midS + rand(0, 0.015));
-      const maxRings = 1 + Math.round(2 * cp);
-      const rings = small ? 1 : clamp(1 + Math.floor(midS * 2.2 + rand(0, 1.2)), 1, maxRings);
+      const lam = U * (small ? 0.025 : 0.045 + 0.05 * midS + rand(0, 0.015));
+      // 基本5本。Complexityが低いと少なく、midが強いと1本増えることがあり、たまに1本減る
+      let rings = 1;
+      if (!small) {
+        rings = cp < 0.4 ? 3 + Math.round(cp / 0.4) : P.RINGS;
+        if (cp >= 0.4) rings += midS > 0.5 ? (Math.random() < 0.5 ? 1 : 0) : (Math.random() < 0.2 ? -1 : 0);
+        // 波紋が増えて賑やかなときは、輪の本数を減らして画面が詰まらないようにする
+        const crowd = aliveBig / Math.max(1, cap);
+        if (crowd > P.CROWD[1]) rings -= 2; else if (crowd > P.CROWD[0]) rings -= 1;
+        rings = clamp(rings, 3, P.RINGS + 1);
+      }
+      const gaps = [];                                  // 輪の間隔を少しだけ不揃いにする
+      for (let g = 0; g < rings - 1; g++) gaps.push(rand(P.RING_GAP_VAR[0], P.RING_GAP_VAR[1]));
       ripples.push({
-        x: pos[0], y: pos[1], age: 0, life, maxR, lam, rings, small,
-        a0: (small ? 0.45 : 0.55) * (0.6 + 0.4 * s) * P.ALPHA_MAX,
+        x: pos[0], y: pos[1], age: 0, life, maxR, lam, rings, gaps, small,
+        a0: (small ? P.ALPHA_SMALL : P.ALPHA_MAIN) * (0.6 + 0.4 * s) * P.ALPHA_MAX,
         w0: P.LINE_MIN + (P.LINE_MAX - P.LINE_MIN) * s * (small ? 0.6 : 1),
-        gray: small ? 205 : Math.round(rand(215, 245)),
+        gray: small ? P.GRAY_SMALL : Math.round(rand(P.GRAY_MAIN[0], P.GRAY_MAIN[1])),
         e1: P.DISTORT * rand(0.5, 1.4) * (0.6 + 0.8 * midS), p1: rand(0, TAU),
         e2: P.DISTORT * rand(0.2, 0.8) * (0.4 + 1.2 * midS), p2: rand(0, TAU),
         spin: rand(-0.12, 0.12), fade: 1, dying: false, r: 0, alpha: 0
@@ -220,7 +243,7 @@ RV.registerDesign({
       // わずかに歪んだ輪。広がるほど歪みが少し増える
       const grow = 0.6 + 0.8 * u;
       const e1 = r.e1 * grow, e2 = r.e2 * grow;
-      const seg = clamp(Math.round(rad / 5), 28, 96);
+      const seg = clamp(Math.round(rad / 6), 24, 80);
       const rot = r.p1 + r.spin * clk;
       c.beginPath();
       for (let i = 0; i <= seg; i++) {
@@ -247,14 +270,18 @@ RV.registerDesign({
         if (r.alpha < 0.005) continue;
         const u = r.age / r.life;
         const wBase = r.w0 * (1 - 0.45 * u);
+        const sp = r.lam * (0.7 + 0.3 * (1 - u));             // 輪の間隔の基準
+        let off = 0;
         for (let k = 0; k < r.rings; k++) {
-          const rad = r.r - k * r.lam * (0.7 + 0.3 * (1 - u));
-          if (rad < 2) break;
-          const a = r.alpha * Math.pow(P.RING_FALLOFF, k);
+          if (k > 0) off += sp * r.gaps[k - 1];
+          const rad = r.r - off;                              // 先頭の輪(k=0)から内側へ
+          if (rad < 2) break;                                 // まだ生まれていない輪は描かない
+          const fr = clamp(rad / r.maxR, 0, 1);
+          const a = r.alpha * (1 - P.RING_FADE * fr);         // 外側ほど薄く
           if (a < 0.004) break;
           ringPath(cctx, r, rad, k, u);
           cctx.strokeStyle = `rgba(${r.gray},${r.gray},${r.gray},${a.toFixed(3)})`;
-          cctx.lineWidth = Math.max(0.5, wBase * (1 - 0.25 * k));          // 後ろの輪ほど細く
+          cctx.lineWidth = Math.max(0.5, wBase * (1 - P.RING_TAPER * fr));   // 外側ほど細く
           cctx.stroke();
         }
       }
@@ -276,9 +303,9 @@ RV.registerDesign({
             if (h2 <= 0) continue;
             const h = Math.sqrt(h2);
             const mx = A.x + dx * a / d, my = A.y + dy * a / d;
-            const al = 0.6 * Math.min(A.alpha, B.alpha) / P.ALPHA_MAX;
+            const al = Math.min(1, P.MARK_ALPHA * Math.min(A.alpha, B.alpha) / P.ALPHA_MAX);
             if (al < 0.03) continue;
-            cctx.strokeStyle = `rgba(235,235,235,${al.toFixed(3)})`;
+            cctx.strokeStyle = `rgba(${P.MARK_GRAY},${P.MARK_GRAY},${P.MARK_GRAY},${al.toFixed(3)})`;
             for (let s = -1; s <= 1; s += 2) {
               const px = mx + s * (-dy / d) * h, py = my + s * (dx / d) * h;
               cctx.beginPath();
