@@ -3,7 +3,8 @@
  *
  * デザインの形（RV.registerDesign）:
  *   { id, name, order, desc,
- *     supports?: ['movement','complexity','grain','afterimage'],  // 対応する共通設定
+ *     supports?: ['movement','complexity','wind','grain','afterimage'],  // 対応する共通設定
+ *     settingLabels?: { complexity: 'DENSITY' },                  // 設定画面の表示名を変えたいとき（任意）
  *     soon?: true,                                                // 未実装（選択不可）
  *     create(env, settings) -> { update(dt, frame, settings), draw(ctx, env, frame, settings),
  *                                resize?(env), dispose?() } }
@@ -12,7 +13,7 @@
  * 各デザインは自分で背景を塗り、状態はcreate内に閉じ込める（デザイン同士は独立）。
  * 設定は端末のlocalStorageにだけ保存する（他の端末には影響しない）。
  */
-RV.SETTING_DEFAULTS = { sensitivity: 1, movement: 1, complexity: 1, grain: 1, afterimage: 1 };
+RV.SETTING_DEFAULTS = { sensitivity: 1, movement: 1, complexity: 1, wind: 1, grain: 1, afterimage: 1 };
 
 RV.Engine = class Engine {
   constructor(canvas, audio) {

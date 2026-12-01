@@ -43,10 +43,10 @@
     });
   }
 
-  /* ---------- 設定（Sensitivity / Movement / Complexity / Grain / Afterimage） ---------- */
+  /* ---------- 設定（Sensitivity / Movement / Complexity / Wind / Grain / Afterimage） ---------- */
   const SETTING_KEYS = [
     ['sensitivity', 'SENSITIVITY'], ['movement', 'MOVEMENT'], ['complexity', 'COMPLEXITY'],
-    ['grain', 'GRAIN'], ['afterimage', 'AFTERIMAGE']
+    ['wind', 'WIND'], ['grain', 'GRAIN'], ['afterimage', 'AFTERIMAGE']
   ];
   const rows = SETTING_KEYS.map(([key, label]) => {
     const row = el('div', 'row');
@@ -59,13 +59,16 @@
       val.textContent = engine.settings[key].toFixed(2);
       engine.saveSettings();
     });
-    row.append(el('span', '', label), input, val);
+    const lab = el('span', '', label);
+    row.append(lab, input, val);
     rowsEl.appendChild(row);
-    return { key, row, input, val };
+    return { key, row, input, val, lab, label };
   });
 
   function syncSettings() {
-    rows.forEach(({ key, row, input, val }) => {
+    const labels = (engine.design && engine.design.settingLabels) || {};   // デザインごとの表示名（例：SNOWのDENSITY）
+    rows.forEach(({ key, row, input, val, lab, label }) => {
+      lab.textContent = labels[key] || label;
       const ok = engine.isSupported(key);
       row.classList.toggle('off', !ok);          // 未対応の設定は効果を付けず、操作も不可
       input.disabled = !ok;
