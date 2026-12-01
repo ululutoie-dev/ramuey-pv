@@ -9,8 +9,12 @@
  *   ・速いときだけ、その星の移動方向に短い線を描く（線は3段階の濃さにまとめて描画）
  *   ・手前を通り過ぎた星は、奥（z=1）の別の場所に戻る。星の数は変わらず、速度だけが上がる
  *
- * 状態は1本の連続値 Q（0..1）：FLOAT(0付近) → MOVE(中間) → RUSH(1付近) を滑らかにつなぐ
- *   Qは長い時間のenergyに、ゆっくり追従する（上がるのは約6秒、静まって戻るのは約10秒）
+ * 状態は連続値で、段階の切り替えはない
+ *   Q  （0..1）: FLOAT(0付近) → MOVE(中間) → RUSH(1付近)。長い時間のenergyにゆっくり追従（上がる約6秒／戻る約10秒）
+ *   Wp （0..1）: WARP。RUSHが続き、さらにenergyが十分高い状態が続いたときだけ、ゆっくり立ち上がる
+ *     Wpが上がると、星ごとの「中心からの距離の係数 rr」が小さくなり、星が周囲から中心へ流れ込む
+ *     線は、RUSHの向き（外向きに伸びる）から、WARPの向き（中心へ向かう流れ）へ、連続的にブレンドされる
+ *     音が静まるとWpが下がり、rrが1に戻って、通常の星空に戻る（星の位置が突然切り替わることはない）
  *
  * 音との対応（共通のframe.levelを使用）
  *   energy : Q（全体の移動速度）
@@ -46,6 +50,12 @@ RV.registerDesign({
       Z_RUSH: 0.5,                  // Qの3乗に比例する速さ（RUSH）
       SPREAD: 0.5,                  // 手前に来るほど外へずれる量（画面半径に対する比）
       STREAK: 0.055,                 // 線の長さの基準（速さ×画面半径×この値）
+      WARP_EN: [0.50, 0.85],        // 平均energyがこの範囲で、WARPが0→1（RUSHより高いエネルギーが必要）
+      WARP_AVG_UP: 8, WARP_AVG_DOWN: 6,  // WARP用の平均energyの時定数（秒）
+      WARP_UP: 5, WARP_DOWN: 8,     // WARPが強まる／弱まる時定数（秒）
+      WARP_PULL: 2.2,               // WARP全開のときの、中心へ流れ込む速さ（1/秒）
+      WARP_TAIL: 0.08,              // WARPの線の長さ（流れ込む速さ×この値）
+      WARP_TAIL_MAX: 120,           // WARPの線の長さの上限（px）
       STREAK_MIN: 3,                // これ以上の長さのとき線で描く（px）
       GRAIN_ALPHA: 0.045
     };
@@ -79,11 +89,13 @@ RV.registerDesign({
     const sp = new Float32Array(POOL);                                  // 星ごとの速さの係数
     const s0 = new Float32Array(POOL), br = new Float32Array(POOL), ph = new Float32Array(POOL);
     const sx = new Float32Array(POOL), sy = new Float32Array(POOL);     // 描画位置（update で計算）
+    const rr = new Float32Array(POOL), tx = new Float32Array(POOL), ty = new Float32Array(POOL);   // rr: 中心からの距離の係数(1=通常) / 線の尾のベクトル
     const len = new Float32Array(POOL), size = new Float32Array(POOL), al = new Float32Array(POOL);
 
     function respawn(i, anyDepth) {
       bx[i] = Math.random(); by[i] = Math.random();
       z[i] = anyDepth ? rand(0.05, 1) : 1;
+      rr[i] = 1;
       // 向き：中心から外向き5〜6割・ランダム4〜5割で混ぜる（中心に収束して見えないように）
       const rx = bx[i] - 0.5, ry = by[i] - 0.5, rl = Math.hypot(rx, ry) || 1;
       const a = rand(0, TAU);
@@ -101,6 +113,7 @@ RV.registerDesign({
 
     /* ---------- 状態 ---------- */
     let cntNow = 0;
+    let Wp = 0, eW = 0;
     let Q = 0, volS = 0, lowS = 0, midS = 0, highS = 0, tt = 0;
 
     function countFor(st) {
@@ -117,6 +130,9 @@ RV.registerDesign({
       highS = follow(highS, lv.high, dt, 0.08, 0.3);
       Q = follow(Q, smooth(P.EN_RANGE[0], P.EN_RANGE[1], lv.energy), dt, P.Q_UP / TS, P.Q_DOWN / TS);
 
+      // WARP：RUSHが続き、さらにenergyが十分高いときだけ。ゆっくり立ち上がり、ゆっくり戻る
+      eW = follow(eW, lv.energy, dt, P.WARP_AVG_UP / TS, P.WARP_AVG_DOWN / TS);
+      Wp = follow(Wp, smooth(P.WARP_EN[0], P.WARP_EN[1], eW) * smooth(0.7, 0.95, Q), dt, P.WARP_UP / TS, P.WARP_DOWN / TS);
       const mv = st.movement === undefined ? 1 : st.movement;
       const gr = st.grain === undefined ? 1 : st.grain;
       const cnt = Math.min(POOL, countFor(st));
@@ -125,20 +141,43 @@ RV.registerDesign({
       const sway = (2.5 + 7 * midS * (0.3 + Q)) * u;          // 横のゆらぎ（midで増える）
       const tw = 0.12 + 0.5 * highS;                            // 瞬き（highで増える）
       const grainK = 0.6 + 0.5 * gr;
+      const kIn = P.WARP_PULL * Wp * Wp * (0.6 + 0.4 * mv);                       // 中心へ流れ込む速さ（Wpが小さいうちは極めて弱い）
+      const recov = 1 - Math.exp(-0.6 * (1 - smooth(0, 0.5, Wp)) * dt);           // 収束が弱まると、rrが1へゆっくり戻る
+      const cx = W / 2, cy = H / 2;
 
       for (let i = 0; i < cnt; i++) {
         z[i] -= zv * sp[i] * dt;
         if (z[i] < 0.03) respawn(i, false);
+        let r = rr[i];
+        if (kIn > 0.002) r *= Math.exp(-kIn * sp[i] * dt);
+        r += (1 - r) * recov;
+        if (r < 0.04) { respawn(i, false); r = 1; }       // 中心に着いた星は、奥の別の場所へ戻る（暗い星として現れる）
+        rr[i] = r;
         const n = 1 - z[i];                                     // 手前度合い 0..1
         const off = n * n * P.SPREAD * R;                       // 手前ほど、外へずれる
         const wob = Math.sin(tt * 0.4 + ph[i]) * sway * (0.3 + n);
         sx[i] = bx[i] * W + dx[i] * off - dy[i] * wob;
         sy[i] = by[i] * H + dy[i] * off + dx[i] * wob;
-        // 線の長さ：速さ×手前度合い（手前の星ほど速く見える）
-        len[i] = zv * sp[i] * P.STREAK * R * (0.4 + 1.2 * n);
+        // WARP：位置を中心へ寄せる
+        let ux = 0, uy = 0, dist = 0;
+        if (r < 0.999) {
+          sx[i] = cx + (sx[i] - cx) * r; sy[i] = cy + (sy[i] - cy) * r;
+          ux = sx[i] - cx; uy = sy[i] - cy;
+          dist = Math.sqrt(ux * ux + uy * uy) || 1;
+          ux /= dist; uy /= dist;
+        }
+        // 線の尾：RUSH（外向きに伸びる）→ WARP（周囲から中心へ流れ込む。尾は外側へ）を連続的にブレンド
+        const lr = zv * sp[i] * P.STREAK * R * (0.4 + 1.2 * n);   // 手前の星ほど速く見える
+        let lw = dist * kIn * sp[i] * P.WARP_TAIL;
+        if (lw > P.WARP_TAIL_MAX) lw = P.WARP_TAIL_MAX;
+        tx[i] = -(1 - Wp) * dx[i] * lr + Wp * ux * lw;
+        ty[i] = -(1 - Wp) * dy[i] * lr + Wp * uy * lw;
+        len[i] = Math.sqrt(tx[i] * tx[i] + ty[i] * ty[i]);
         size[i] = s0[i] * (0.5 + 2.2 * Math.pow(n, 1.5)) * u * grainK;
         const twk = 1 + tw * Math.sin(tt * 7 + ph[i] * 3);
-        const a = br[i] * (0.15 + 0.85 * n) * twk * (0.5 + 0.5 * n + 0.3 * highS);
+        let a = br[i] * (0.15 + 0.85 * n) * twk * (0.5 + 0.5 * n + 0.3 * highS);
+        // 中心に近づくほど薄れる（中心に光が溜まらないように）。WARP中は全体を少し明るく
+        a *= (1 + 0.35 * Wp) * (0.2 + 0.8 * smooth(0.04, 0.3, r));
         al[i] = a > 1 ? 1 : a < 0 ? 0 : a;
       }
       cntNow = cnt;
@@ -166,7 +205,7 @@ RV.registerDesign({
       }
 
       // ---- 線（速いときだけ。奥・中・手前の3段階の濃さにまとめて描く） ----
-      if (Q > 0.04) {
+      if (Q > 0.04 || Wp > 0.01) {
         ctx.strokeStyle = 'rgb(240,240,244)';
         ctx.lineCap = 'round';
         const qa = 0.5 + 0.5 * Q;
@@ -177,12 +216,11 @@ RV.registerDesign({
           ctx.beginPath();
           let any = false;
           for (let i = 0; i < cnt; i++) {
-            const L = len[i];
-            if (L < P.STREAK_MIN) continue;
+            if (len[i] < P.STREAK_MIN) continue;
             const n = 1 - z[i];
             if (n < lo || n >= hi) continue;
             ctx.moveTo(sx[i], sy[i]);
-            ctx.lineTo(sx[i] - dx[i] * L, sy[i] - dy[i] * L);
+            ctx.lineTo(sx[i] + tx[i], sy[i] + ty[i]);
             any = true;
           }
           if (any) ctx.stroke();
