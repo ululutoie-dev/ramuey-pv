@@ -1,6 +1,11 @@
 /* DESIGN 01 — ARCHITECTURE
  * PV 1.1の描画をそのまま移植。図形・動き・質感の数値は変更していない。
  * （EDIT MODEの共通設定 settings は STEP 4 で接続する）
+ *
+ * [追加] 太陽とビルの影 / 全体の下方向への移動
+ *   ・中央の四角形群を「太陽」とみなし、各ビルの足元から斜め下（画面下部の余白）へ、細い線の影を伸ばす
+ *   ・影の長さ・濃さは、太陽（四角形）とビルの大きさ・音の強さに連動（すべて遅れて追従するので滑らか）
+ *   ・元のファイル：backup/architecture.original.js（これに差し替えれば追加前に戻る）
  */
 RV.registerDesign({
   id: 'architecture',
@@ -14,6 +19,7 @@ RV.registerDesign({
     const g = RV.util.gray;
     const ctx = env.ctx;
     const GROUND = 0.74, GRAIN_ALPHA = 0.06, BG = '#050505';
+    const SHIFT_Y = 0.035;   // 構成全体を下へずらす量（画面の高さに対する比）
 
     /* ---------- 図形定義 ---------- */
     const SHADES = [235, 200, 170, 220, 150, 210, 180, 230, 160];
@@ -31,6 +37,7 @@ RV.registerDesign({
       x: d[0], w: d[1], h0: d[2], amp: d[3], gOff: d[4],
       tau: 0.12 + ((i * 0.37) % 0.7),
       ph: i * 1.7, v: 0, i, shade: SHADES[i],
+      sv: 0, sk: 0.8 + 0.4 * ((i * 0.618) % 1),   // 影用：遅れて追従する大きさ／ビルごとの影の長さの差
       ox: 3 + (i % 3), oy: 3 + ((i + 1) % 2) * 1.5
     }));
 
@@ -63,6 +70,8 @@ RV.registerDesign({
       { x: 0.70, y: 0.07, t: 'x',   s: 0.014, ph: 5.2 },
       { x: 0.33, y: 0.08, t: 'tri', s: 0.016, ph: 3.3 }
     ].map((o) => Object.assign(o, { v: 0 }));
+
+    let sunV = 0;   // 太陽（中央の四角形群）の大きさの強さ。ゆっくり追従
 
     /* ---------- グレイン ---------- */
     const GR = 128;
@@ -106,6 +115,9 @@ RV.registerDesign({
       VHANG.forEach((o) => lv(o, 'high', 0.5, 2.2));
       VSTAND.forEach((o) => lv(o, 'high', 0.5, 2.2));
       TINY.forEach((o) => { o.v = follow(o.v, level.high, dt, 0.2, 1.2); });
+      // 影：ビルの大きさ・太陽の大きさに、さらに遅れて追従（余韻）
+      BUILDINGS.forEach((o) => { o.sv = follow(o.sv, o.v, dt, 0.5, 1.8); });
+      sunV = follow(sunV, SQUARES[0].v * 0.5 + SQUARES[1].v * 0.3 + SQUARES[2].v * 0.2, dt, 0.5, 1.6);
     }
 
     /* ---------- draw ---------- */
@@ -123,6 +135,10 @@ RV.registerDesign({
       ctx.fillStyle = BG;
       ctx.fillRect(0, 0, W, H);
       ctx.lineWidth = 1;
+      const shiftY = Math.round(H * SHIFT_Y);   // 整数にして、細い線のにじみを防ぐ
+      ctx.save();
+      ctx.translate(0, shiftY);
+      const sunX = BX + BW / 2 + SQUARES[0].ox * BW;   // 太陽（中央の四角形）の横位置
 
       // 地平線
       ctx.strokeStyle = g(230, 0.5);
@@ -136,7 +152,7 @@ RV.registerDesign({
       ctx.strokeStyle = g(190, 0.28);
       for (const l of VHANG) {
         const x = BX + l.x * BW + jit(l.x * 40, t, amp * 0.5);
-        ctx.moveTo(x, 0);
+        ctx.moveTo(x, -shiftY);   // 下へずらしても、画面上端から垂れる
         ctx.lineTo(x, H * (0.05 + 0.13 * l.v));
       }
       ctx.stroke();
@@ -151,6 +167,34 @@ RV.registerDesign({
         const top = base - h;
         const off = (1 + 0.9 * v) * sc;
         const dx1 = b.ox * off, dy1 = b.oy * off;
+
+        // 影：足元から、太陽と反対側の斜め下へ。ビルの輪郭を引き延ばしたような線（本体より薄く）
+        {
+          const L = H * (b.h0 + b.amp * b.sv) * (0.20 + 0.30 * sunV) * b.sk;   // 長さ（ビルの高さ・太陽の強さ・ビルごとの差）
+          let dir = ((x + w / 2) - sunX) / BW * 1.3 + Math.sin(t * 0.11 + b.ph) * 0.05;   // 太陽から離れる向き
+          if (Math.abs(dir) < 0.22) dir = dir < 0 ? -0.22 : 0.22;                       // 必ず斜めに
+          const Lx = L * dir * 0.9, Ly = L * 0.55;
+          const A = 0.08 + 0.10 * sunV + 0.07 * e;                                      // 音が強いほど少し濃く
+          const y0 = base + 0.5;
+          ctx.fillStyle = g(255, 0.01 + 0.025 * sunV);
+          ctx.beginPath();
+          ctx.moveTo(x, y0); ctx.lineTo(x + Lx, y0 + Ly); ctx.lineTo(x + w + Lx, y0 + Ly); ctx.lineTo(x + w, y0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = g(b.shade, A);
+          ctx.beginPath();
+          ctx.moveTo(x, y0); ctx.lineTo(x + Lx, y0 + Ly); ctx.lineTo(x + w + Lx, y0 + Ly); ctx.lineTo(x + w, y0);
+          ctx.stroke();
+          ctx.strokeStyle = g(b.shade, A * 0.4);
+          ctx.beginPath();
+          const nh = clamp(Math.round(w / (8 * sc)), 1, 6);
+          for (let k = 1; k <= nh; k++) {
+            const hx = x + w * k / (nh + 1);
+            ctx.moveTo(hx, y0);
+            ctx.lineTo(hx + Lx, y0 + Ly);
+          }
+          ctx.stroke();
+        }
 
         ctx.fillStyle = b.i % 3 === 0 ? g(200, 0.09 + 0.14 * v) : g(255, 0.02 + 0.05 * v);
         ctx.fillRect(x, top, w, h);
@@ -268,6 +312,7 @@ RV.registerDesign({
         }
       }
 
+      ctx.restore();
       drawGrain(t, W, H);
     }
 
