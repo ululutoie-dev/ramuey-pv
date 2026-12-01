@@ -1,6 +1,6 @@
 /* DESIGN 05 — COSMOS
- * 黒い空間に浮かぶ無数の星。普段は静かに漂い、音楽が盛り上がり続けると、
- * 画面全体のあちこちから星が手前に迫ってくる。中央の一点に収束するワープトンネルにはしない。
+ * 黒い空間の星の間を、最初から静かに前進し続ける。音楽に応じて加速し、大きく盛り上がるとWARPへ移る。
+ * 無音でも止まらない（CRUISE）。星は画面全体に分布し、中央の一点に集まり続けることはない。
  *
  * しくみ（疑似3D・軽量）
  *   ・星は 位置(x,y: 画面全体に一様) と 奥行き z(1=遠い〜0=手前) だけで管理。配列を使い回し、毎フレームの生成はしない
@@ -10,8 +10,8 @@
  *   ・手前を通り過ぎた星は、奥（z=1）の別の場所に戻る。星の数は変わらず、速度だけが上がる
  *
  * 状態は連続値で、段階の切り替えはない
- *   Q  （0..1）: FLOAT(0付近) → MOVE(中間) → RUSH(1付近)。長い時間のenergyにゆっくり追従（上がる約6秒／戻る約10秒）
- *   Wp （0..1）: WARP。RUSHが続き、さらにenergyが十分高い状態が続いたときだけ、ゆっくり立ち上がる
+ *   Q  （0..1）: CRUISE(0付近・無音でもゆっくり前進) → ACCELERATION(中間) → 加速の頂点(1付近)。長い時間のenergyにゆっくり追従（上がる約6秒／戻る約10秒）
+ *   Wp （0..1）: WARP。加速が続き、さらにenergyが十分高い状態が続いたときだけ、ゆっくり立ち上がる
  *     Wpが上がると、星ごとの「中心からの距離の係数 rr」が小さくなり、星が周囲から中心へ流れ込む
  *     線は、RUSHの向き（外向きに伸びる）から、WARPの向き（中心へ向かう流れ）へ、連続的にブレンドされる
  *     音が静まるとWpが下がり、rrが1に戻って、通常の星空に戻る（星の位置が突然切り替わることはない）
@@ -22,7 +22,7 @@
  *   mid    : 星の動きの変化（横方向のゆらぎ）
  *   high   : 星の明るさ・小さな瞬き
  *   vol    : 動きの強さ（少しだけ）
- *   無音でも、星はごくゆっくり漂い続ける。
+ *   無音でも、CRUISEの速度で星は後方へ流れ続ける（前進感）。音楽が静まると、ゆっくりCRUISEへ戻る。
  *
  * 設定 Movement=movement / Density=complexity / Sensitivity=（エンジン共通） / Grain=grain
  * 動作確認用：URLに ?cosmosspeed=6 を付けると、時間変化が6倍の速さになる（通常は1）。
@@ -31,7 +31,7 @@ RV.registerDesign({
   id: 'cosmos',
   name: 'COSMOS',
   order: 6,
-  desc: '黒い空間に漂う星。音楽の高まりとともに、画面のあちこちから星が手前に迫ってくる。',
+  desc: '星の間を進み続ける宇宙空間。音楽とともに加速し、盛り上がるとワープへ。',
   supports: ['movement', 'complexity', 'grain'],
   settingLabels: { complexity: 'DENSITY' },
 
@@ -45,17 +45,17 @@ RV.registerDesign({
     const P = {
       Q_UP: 6, Q_DOWN: 10,          // Qが上がる／下がる時定数（秒）
       EN_RANGE: [0.10, 0.65],       // energyがこの範囲で、Qが0→1
-      Z_FLOAT: 0.005,               // 無音時のz方向の速さ（1/秒）
-      Z_MOVE: 0.06,                 // Qに比例する速さ
-      Z_RUSH: 0.5,                  // Qの3乗に比例する速さ（RUSH）
+      Z_CRUISE: 0.065,              // CRUISE（無音でも止まらない）のz方向の速さ（1/秒）。大きいほど巡航が速い
+      Z_MOVE: 0.08,                 // Qに比例する速さ（ACCELERATION）
+      Z_RUSH: 0.5,                  // Qの3乗に比例する速さ（加速の頂点）
       SPREAD: 0.5,                  // 手前に来るほど外へずれる量（画面半径に対する比）
       STREAK: 0.055,                 // 線の長さの基準（速さ×画面半径×この値）
-      WARP_EN: [0.50, 0.85],        // 平均energyがこの範囲で、WARPが0→1（RUSHより高いエネルギーが必要）
+      WARP_EN: [0.50, 0.85],        // 平均energyがこの範囲で、WARPが0→1（加速より高いエネルギーが必要）
       WARP_AVG_UP: 8, WARP_AVG_DOWN: 6,  // WARP用の平均energyの時定数（秒）
       WARP_UP: 5, WARP_DOWN: 8,     // WARPが強まる／弱まる時定数（秒）
       WARP_PULL: 2.2,               // WARP全開のときの、中心へ流れ込む速さ（1/秒）
-      WARP_TAIL: 0.08,              // WARPの線の長さ（流れ込む速さ×この値）
-      WARP_TAIL_MAX: 120,           // WARPの線の長さの上限（px）
+      WARP_TAIL: 0.11,              // WARPの線の長さ（流れ込む速さ×この値）
+      WARP_TAIL_MAX: 170,           // WARPの線の長さの上限（px）
       STREAK_MIN: 3,                // これ以上の長さのとき線で描く（px）
       GRAIN_ALPHA: 0.045
     };
@@ -130,14 +130,14 @@ RV.registerDesign({
       highS = follow(highS, lv.high, dt, 0.08, 0.3);
       Q = follow(Q, smooth(P.EN_RANGE[0], P.EN_RANGE[1], lv.energy), dt, P.Q_UP / TS, P.Q_DOWN / TS);
 
-      // WARP：RUSHが続き、さらにenergyが十分高いときだけ。ゆっくり立ち上がり、ゆっくり戻る
+      // WARP：加速が続き、さらにenergyが十分高いときだけ。ゆっくり立ち上がり、ゆっくり戻る
       eW = follow(eW, lv.energy, dt, P.WARP_AVG_UP / TS, P.WARP_AVG_DOWN / TS);
       Wp = follow(Wp, smooth(P.WARP_EN[0], P.WARP_EN[1], eW) * smooth(0.7, 0.95, Q), dt, P.WARP_UP / TS, P.WARP_DOWN / TS);
       const mv = st.movement === undefined ? 1 : st.movement;
       const gr = st.grain === undefined ? 1 : st.grain;
       const cnt = Math.min(POOL, countFor(st));
-      // 速さ：FLOAT → MOVE → RUSH（lowが加速を、volが動きの強さを少し足す）
-      const zv = mv * (P.Z_FLOAT + P.Z_MOVE * Q + P.Z_RUSH * Q * Q * Q) * (0.85 + 0.3 * volS) * (1 + 0.5 * lowS * Q);
+      // 速さ：CRUISE → ACCELERATION → 加速の頂点（lowが加速を、volが動きの強さを少し足す）
+      const zv = mv * (P.Z_CRUISE + P.Z_MOVE * Q + P.Z_RUSH * Q * Q * Q) * (0.85 + 0.3 * volS) * (1 + 0.25 * lowS + 0.5 * lowS * Q);
       const sway = (2.5 + 7 * midS * (0.3 + Q)) * u;          // 横のゆらぎ（midで増える）
       const tw = 0.12 + 0.5 * highS;                            // 瞬き（highで増える）
       const grainK = 0.6 + 0.5 * gr;
@@ -166,7 +166,7 @@ RV.registerDesign({
           dist = Math.sqrt(ux * ux + uy * uy) || 1;
           ux /= dist; uy /= dist;
         }
-        // 線の尾：RUSH（外向きに伸びる）→ WARP（周囲から中心へ流れ込む。尾は外側へ）を連続的にブレンド
+        // 線の尾：加速時（外向きに伸びる）→ WARP（周囲から中心へ流れ込む。尾は外側へ）を連続的にブレンド
         const lr = zv * sp[i] * P.STREAK * R * (0.4 + 1.2 * n);   // 手前の星ほど速く見える
         let lw = dist * kIn * sp[i] * P.WARP_TAIL;
         if (lw > P.WARP_TAIL_MAX) lw = P.WARP_TAIL_MAX;
