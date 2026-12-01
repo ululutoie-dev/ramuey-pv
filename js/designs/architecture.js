@@ -224,8 +224,7 @@ RV.registerDesign({
         ctx.strokeStyle = g(b.shade, 0.5 + 0.4 * v);
         ctx.strokeRect(x + 0.5, top + 0.5, w, h);
 
-        ctx.strokeStyle = g(b.shade, 0.09);
-        ctx.strokeRect(x + 0.5, base + 2.5, w, h * 0.3);
+        // （ビル真下の縦方向の反射・影は削除。影は上の斜めの影のみ）
       }
 
       // 水平線
