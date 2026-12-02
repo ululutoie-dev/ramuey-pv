@@ -1,31 +1,33 @@
 /* DESIGN 05 — COSMOS
- * 黒い空間の星の間を、最初から静かに前進し続ける。音楽に応じて加速し、大きく盛り上がるとWARPへ移る。
- * 無音でも止まらない（CRUISE）。星は画面全体に分布し、中央の一点に集まり続けることはない。
+ * 黒い空間の星の間を、最初から静かに前進し続ける。音楽に応じて加速し、強い音が続くとDEEP WARP（宇宙の奥へ飛ぶ）へ。
+ * SNOWが「その場に包まれる世界」なら、COSMOSは「自分が奥へ進んでいく世界」。
  *
  * しくみ（疑似3D・軽量）
- *   ・星は 位置(x,y: 画面全体に一様) と 奥行き z(1=遠い〜0=手前) だけで管理。配列を使い回し、毎フレームの生成はしない
- *   ・zが小さくなる（手前に来る）ほど、大きく・明るくなる。画面の外へ向かうズレも、星ごとの向きに少しだけ出す
- *     向きは「中心から外向き」5〜6割と「ランダム」4〜5割で混ぜるので、全体が中心へ収束して見えない
- *   ・速いときだけ、その星の移動方向に短い線を描く（線は3段階の濃さにまとめて描画）
- *   ・手前を通り過ぎた星は、奥（z=1）の別の場所に戻る。星の数は変わらず、速度だけが上がる
+ *   ・星は 位置(bx,by: 画面全体に一様) と 奥行き z(1=遠い〜0=手前) だけで管理。配列を使い回し、毎フレームの生成はしない
+ *   ・手前に来る（zが小さい）ほど、大きく・明るくなる
+ *   ・位置は2つの式を Pf（0..1）でブレンドする
+ *       Pf=0 : 従来の巡航の式（ゆっくり外へ流れる。向きに少しばらつきがある）…通常航行の雰囲気はこのまま
+ *       Pf=1 : 遠近法の式。消失点から、画面全体の星が放射状に手前へ飛んでくる（位置 = 消失点 + 基準位置のずれ × 1/奥行き）
+ *     加速が進むにつれてPfが上がり、星の向きは「消失点から放射状」にそろう（ランダムに散らばらない）
+ *   ・線は、星の動いた軌跡（消失点の方向へ伸びる尾）。速さ（遠近法では手前ほど急に速くなる）に比例して長くなる
+ *   ・画面の外へ出た星は、奥(z=1)の別の場所へ戻る。星の数は変わらない
  *
  * 状態は連続値で、段階の切り替えはない
- *   Q  （0..1）: CRUISE(0付近・無音でもゆっくり前進) → ACCELERATION(中間) → 加速の頂点(1付近)。長い時間のenergyにゆっくり追従（上がる約6秒／戻る約10秒）
- *   Wp （0..1）: WARP。加速が続き、さらにenergyが十分高い状態が続いたときだけ、ゆっくり立ち上がる
- *     Wpが上がると、星ごとの「中心からの距離の係数 rr」が小さくなり、星が周囲から中心へ流れ込む
- *     線は、RUSHの向き（外向きに伸びる）から、WARPの向き（中心へ向かう流れ）へ、連続的にブレンドされる
- *     音が静まるとWpが下がり、rrが1に戻って、通常の星空に戻る（星の位置が突然切り替わることはない）
+ *   Q  （0..1）: CRUISE(0付近・無音でもゆっくり前進) → ACCELERATION → 加速の頂点。長い時間のenergyにゆっくり追従（上がる約6秒／戻る約10秒）
+ *   Wp （0..1）: DEEP WARP。加速が続き、さらに強いenergyが持続したときだけゆっくり立ち上がる（上がる約5秒／戻る約8秒）
+ *     一瞬の大きな音では入らない。静まると、急停止せず、時間をかけてCRUISEへ戻る
  *
  * 音との対応（共通のframe.levelを使用）
- *   energy : Q（全体の移動速度）
- *   low    : 加速の強さ（移動速度に乗る）
+ *   energy : Q（全体の速度）とDEEP WARPへの移行
+ *   low    : 前進速度・加速の強さ
  *   mid    : 星の動きの変化（横方向のゆらぎ）
  *   high   : 星の明るさ・小さな瞬き
  *   vol    : 動きの強さ（少しだけ）
- *   無音でも、CRUISEの速度で星は後方へ流れ続ける（前進感）。音楽が静まると、ゆっくりCRUISEへ戻る。
+ *   無音でも、CRUISEの速度で星は後方へ流れ続ける（前進感）。
  *
  * 設定 Movement=movement / Density=complexity / Sensitivity=（エンジン共通） / Grain=grain
  * 動作確認用：URLに ?cosmosspeed=6 を付けると、時間変化が6倍の速さになる（通常は1）。
+ * 元のファイル：backup/cosmos.before-deep-warp.js（これに差し替えればDEEP WARP追加前に戻る）
  */
 RV.registerDesign({
   id: 'cosmos',
@@ -50,12 +52,14 @@ RV.registerDesign({
       Z_RUSH: 0.5,                  // Qの3乗に比例する速さ（加速の頂点）
       SPREAD: 0.5,                  // 手前に来るほど外へずれる量（画面半径に対する比）
       STREAK: 0.055,                 // 線の長さの基準（速さ×画面半径×この値）
-      WARP_EN: [0.50, 0.85],        // 平均energyがこの範囲で、WARPが0→1（加速より高いエネルギーが必要）
-      WARP_AVG_UP: 8, WARP_AVG_DOWN: 6,  // WARP用の平均energyの時定数（秒）
-      WARP_UP: 5, WARP_DOWN: 8,     // WARPが強まる／弱まる時定数（秒）
-      WARP_PULL: 2.2,               // WARP全開のときの、中心へ流れ込む速さ（1/秒）
-      WARP_TAIL: 0.11,              // WARPの線の長さ（流れ込む速さ×この値）
-      WARP_TAIL_MAX: 170,           // WARPの線の長さの上限（px）
+      WARP_EN: [0.50, 0.85],        // 平均energyがこの範囲で、DEEP WARPが0→1（加速より高いエネルギーが必要）
+      WARP_AVG_UP: 8, WARP_AVG_DOWN: 6,  // DEEP WARP用の平均energyの時定数（秒）
+      WARP_UP: 5, WARP_DOWN: 8,     // DEEP WARPが強まる／弱まる時定数（秒）
+      Z_DEEP: 0.35,                 // DEEP WARPで足される前進速度
+      PERSP_Q: [0.15, 0.75],        // Qがこの範囲で、遠近法の式へのブレンド(Pf)が0→1（加速で放射状にそろっていく）
+      TAU: 0.045, TAU_DEEP: 0.05,   // 軌跡の長さ＝（画面上の速さ）×この秒数。DEEP WARPで長くなる
+      TAIL_MAX: 220,                // 軌跡の長さの上限（px）
+      VP_Y: 0.47,                   // 消失点の高さ（画面の高さに対する比。ほんの少し上）
       STREAK_MIN: 3,                // これ以上の長さのとき線で描く（px）
       GRAIN_ALPHA: 0.045
     };
@@ -89,14 +93,17 @@ RV.registerDesign({
     const sp = new Float32Array(POOL);                                  // 星ごとの速さの係数
     const s0 = new Float32Array(POOL), br = new Float32Array(POOL), ph = new Float32Array(POOL);
     const sx = new Float32Array(POOL), sy = new Float32Array(POOL);     // 描画位置（update で計算）
-    const rr = new Float32Array(POOL), tx = new Float32Array(POOL), ty = new Float32Array(POOL);   // rr: 中心からの距離の係数(1=通常) / 線の尾のベクトル
+    const tx = new Float32Array(POOL), ty = new Float32Array(POOL);   // 線の尾のベクトル
     const len = new Float32Array(POOL), size = new Float32Array(POOL), al = new Float32Array(POOL);
 
     function respawn(i, anyDepth) {
-      bx[i] = Math.random(); by[i] = Math.random();
+      // 基準位置：画面全体に一様（消失点のごく近くは避ける。奥から来る星が中央に溜まらないように）
+      for (let k = 0; k < 4; k++) {
+        bx[i] = Math.random(); by[i] = Math.random();
+        if (Math.hypot((bx[i] - 0.5) * W, (by[i] - P.VP_Y) * H) > 0.03 * R) break;
+      }
       z[i] = anyDepth ? rand(0.05, 1) : 1;
-      rr[i] = 1;
-      // 向き：中心から外向き5〜6割・ランダム4〜5割で混ぜる（中心に収束して見えないように）
+      // 巡航時の向き：中心から外向き5〜6割・ランダム4〜5割（加速するとPfで消失点からの放射状にそろう）
       const rx = bx[i] - 0.5, ry = by[i] - 0.5, rl = Math.hypot(rx, ry) || 1;
       const a = rand(0, TAU);
       let vx = 0.55 * rx / rl + 0.45 * Math.cos(a), vy = 0.55 * ry / rl + 0.45 * Math.sin(a);
@@ -104,6 +111,7 @@ RV.registerDesign({
       dx[i] = vx / vl; dy[i] = vy / vl;
     }
     for (let i = 0; i < POOL; i++) {
+      sx[i] = W / 2; sy[i] = H / 2;
       respawn(i, true);
       sp[i] = rand(0.6, 1.4);
       s0[i] = Math.pow(Math.random(), 2.2) * 1.1 + 0.5;   // 小さい星が中心
@@ -113,7 +121,7 @@ RV.registerDesign({
 
     /* ---------- 状態 ---------- */
     let cntNow = 0;
-    let Wp = 0, eW = 0;
+    let Wp = 0, eW = 0, Pf = 0;
     let Q = 0, volS = 0, lowS = 0, midS = 0, highS = 0, tt = 0;
 
     function countFor(st) {
@@ -130,54 +138,60 @@ RV.registerDesign({
       highS = follow(highS, lv.high, dt, 0.08, 0.3);
       Q = follow(Q, smooth(P.EN_RANGE[0], P.EN_RANGE[1], lv.energy), dt, P.Q_UP / TS, P.Q_DOWN / TS);
 
-      // WARP：加速が続き、さらにenergyが十分高いときだけ。ゆっくり立ち上がり、ゆっくり戻る
+      // DEEP WARP：加速が続き、さらに強いenergyが持続したときだけ。ゆっくり立ち上がり、ゆっくり戻る
       eW = follow(eW, lv.energy, dt, P.WARP_AVG_UP / TS, P.WARP_AVG_DOWN / TS);
       Wp = follow(Wp, smooth(P.WARP_EN[0], P.WARP_EN[1], eW) * smooth(0.7, 0.95, Q), dt, P.WARP_UP / TS, P.WARP_DOWN / TS);
+      Pf = Math.max(smooth(P.PERSP_Q[0], P.PERSP_Q[1], Q), Wp);   // 遠近法（消失点からの放射状）の度合い
       const mv = st.movement === undefined ? 1 : st.movement;
       const gr = st.grain === undefined ? 1 : st.grain;
       const cnt = Math.min(POOL, countFor(st));
-      // 速さ：CRUISE → ACCELERATION → 加速の頂点（lowが加速を、volが動きの強さを少し足す）
-      const zv = mv * (P.Z_CRUISE + P.Z_MOVE * Q + P.Z_RUSH * Q * Q * Q) * (0.85 + 0.3 * volS) * (1 + 0.25 * lowS + 0.5 * lowS * Q);
-      const sway = (2.5 + 7 * midS * (0.3 + Q)) * u;          // 横のゆらぎ（midで増える）
+      // 速さ：CRUISE → ACCELERATION → 加速の頂点 → DEEP WARP（lowが加速を、volが動きの強さを少し足す）
+      const zv = mv * (P.Z_CRUISE + P.Z_MOVE * Q + P.Z_RUSH * Q * Q * Q + P.Z_DEEP * Wp) * (0.85 + 0.3 * volS) * (1 + 0.25 * lowS + 0.5 * lowS * Q);
+      const sway = (2.5 + 7 * midS * (0.3 + Q)) * u * (1 - 0.7 * Pf);   // 横のゆらぎ（midで増える。遠近法では控えめ）
       const tw = 0.12 + 0.5 * highS;                            // 瞬き（highで増える）
       const grainK = 0.6 + 0.5 * gr;
-      const kIn = P.WARP_PULL * Wp * Wp * (0.6 + 0.4 * mv);                       // 中心へ流れ込む速さ（Wpが小さいうちは極めて弱い）
-      const recov = 1 - Math.exp(-0.6 * (1 - smooth(0, 0.5, Wp)) * dt);           // 収束が弱まると、rrが1へゆっくり戻る
-      const cx = W / 2, cy = H / 2;
+      // 消失点（ほんの少しだけゆっくり動く）
+      const vx = W / 2 + Math.sin(tt * 0.07) * 0.02 * W, vy = H * P.VP_Y + Math.cos(tt * 0.05) * 0.015 * H;
+      const tau = P.TAU + P.TAU_DEEP * Wp;
+      const mg = 40 * u;                                          // 画面の外へ出た星を戻す余白
 
       for (let i = 0; i < cnt; i++) {
         z[i] -= zv * sp[i] * dt;
-        if (z[i] < 0.03) respawn(i, false);
-        let r = rr[i];
-        if (kIn > 0.002) r *= Math.exp(-kIn * sp[i] * dt);
-        r += (1 - r) * recov;
-        if (r < 0.04) { respawn(i, false); r = 1; }       // 中心に着いた星は、奥の別の場所へ戻る（暗い星として現れる）
-        rr[i] = r;
+        if (z[i] < 0.03 || sx[i] < -mg || sx[i] > W + mg || sy[i] < -mg || sy[i] > H + mg) respawn(i, false);
         const n = 1 - z[i];                                     // 手前度合い 0..1
-        const off = n * n * P.SPREAD * R;                       // 手前ほど、外へずれる
+        // (A) 巡航の式：手前ほど、外へゆっくりずれる
+        const off = n * n * P.SPREAD * R;
         const wob = Math.sin(tt * 0.4 + ph[i]) * sway * (0.3 + n);
-        sx[i] = bx[i] * W + dx[i] * off - dy[i] * wob;
-        sy[i] = by[i] * H + dy[i] * off + dx[i] * wob;
-        // WARP：位置を中心へ寄せる
-        let ux = 0, uy = 0, dist = 0;
-        if (r < 0.999) {
-          sx[i] = cx + (sx[i] - cx) * r; sy[i] = cy + (sy[i] - cy) * r;
-          ux = sx[i] - cx; uy = sy[i] - cy;
-          dist = Math.sqrt(ux * ux + uy * uy) || 1;
-          ux /= dist; uy /= dist;
+        let px = bx[i] * W + dx[i] * off - dy[i] * wob;
+        let py = by[i] * H + dy[i] * off + dx[i] * wob;
+        let lr = zv * sp[i] * P.STREAK * R * (0.4 + 1.2 * n);   // 手前の星ほど速く見える
+        let ex = dx[i], ey = dy[i];
+        if (Pf > 0.001) {
+          // (B) 遠近法の式：消失点 + 基準位置のずれ × 1/奥行き。手前ほど急に外へ飛び、速くなる
+          const den = 0.15 + 0.85 * z[i];
+          const g = 1 / den;
+          const rx0 = bx[i] * W - vx, ry0 = by[i] * H - vy;
+          px += (vx + rx0 * g - px) * Pf;
+          py += (vy + ry0 * g - py) * Pf;
+          // 軌跡の長さ：画面上の速さ（基準距離×dg/dz×前進速度）×tau
+          const bd = Math.sqrt(rx0 * rx0 + ry0 * ry0);
+          let lp = bd * 0.85 * zv * sp[i] / (den * den) * tau;
+          if (lp > P.TAIL_MAX) lp = P.TAIL_MAX;
+          lr += (lp - lr) * Pf;
+          // 向き：巡航の向き → 消失点から放射状 へブレンド
+          let ux = px - vx, uy = py - vy;
+          const ud = Math.sqrt(ux * ux + uy * uy) || 1;
+          ex += (ux / ud - ex) * Pf; ey += (uy / ud - ey) * Pf;
+          const el = Math.sqrt(ex * ex + ey * ey) || 1;
+          ex /= el; ey /= el;
         }
-        // 線の尾：加速時（外向きに伸びる）→ WARP（周囲から中心へ流れ込む。尾は外側へ）を連続的にブレンド
-        const lr = zv * sp[i] * P.STREAK * R * (0.4 + 1.2 * n);   // 手前の星ほど速く見える
-        let lw = dist * kIn * sp[i] * P.WARP_TAIL;
-        if (lw > P.WARP_TAIL_MAX) lw = P.WARP_TAIL_MAX;
-        tx[i] = -(1 - Wp) * dx[i] * lr + Wp * ux * lw;
-        ty[i] = -(1 - Wp) * dy[i] * lr + Wp * uy * lw;
-        len[i] = Math.sqrt(tx[i] * tx[i] + ty[i] * ty[i]);
+        sx[i] = px; sy[i] = py;
+        tx[i] = -ex * lr; ty[i] = -ey * lr;
+        len[i] = lr;
         size[i] = s0[i] * (0.5 + 2.2 * Math.pow(n, 1.5)) * u * grainK;
         const twk = 1 + tw * Math.sin(tt * 7 + ph[i] * 3);
         let a = br[i] * (0.15 + 0.85 * n) * twk * (0.5 + 0.5 * n + 0.3 * highS);
-        // 中心に近づくほど薄れる（中心に光が溜まらないように）。WARP中は全体を少し明るく
-        a *= (1 + 0.35 * Wp) * (0.2 + 0.8 * smooth(0.04, 0.3, r));
+        a *= 1 + 0.25 * Wp;                                     // DEEP WARP中は全体を少しだけ明るく
         al[i] = a > 1 ? 1 : a < 0 ? 0 : a;
       }
       cntNow = cnt;
